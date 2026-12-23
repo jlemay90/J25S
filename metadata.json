@@ -1,0 +1,10 @@
+{
+  "name": "J Phone Agent",
+  "description": "Offline-first dark-mode mobile PWA powered by on-phone Google Gemma / AI Edge, featuring voice capture, DoorDash Quick Calc, Stand-Up Set Timer, MacroDroid triggers, and J Command OS handoff export.",
+  "requestFramePermissions": [
+    "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

@@ -1,0 +1,32 @@
+{
+  "id": "/",
+  "name": "J Phone Agent",
+  "short_name": "J Agent",
+  "description": "Offline-first dark-mode mobile PWA powered by on-phone Google Gemma / AI Edge with voice capture, DoorDash Quick Calc, Stand-Up Timer, MacroDroid triggers, and J Command OS handoff.",
+  "theme_color": "#0B0D10",
+  "background_color": "#0B0D10",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "start_url": "/",
+  "scope": "/",
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
