@@ -57,9 +57,10 @@ export const DEFAULT_GEMMA_SETTINGS: GemmaRuntimeSettings = {
   loopbackModel: 'gemma3:4b',
   maxTokens: 512,
   temperature: 0.6,
+  thinkingEnabled: false,
   cachedModelName: null,
   cachedModelSizeMB: null,
-  wasmPath: 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-genai@0.10.27/wasm',
+  wasmPath: '/gemma-wasm',
 };
 
 function createStarterState(): PersistedAppState {
