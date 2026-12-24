@@ -81,6 +81,7 @@ export interface GemmaRuntimeSettings {
   loopbackModel: string;
   maxTokens: number;
   temperature: number;
+  thinkingEnabled: boolean;
   cachedModelName: string | null;
   cachedModelSizeMB: number | null;
   wasmPath: string;
