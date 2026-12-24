@@ -20,6 +20,7 @@ import {
 import { Backend, liteRtlmRepository } from '../lib/LiteRtlmRepository';
 import { deleteLocalGemmaModelCache, saveLocalGemmaModelFile } from '../lib/storage';
 import { copyTextToClipboard } from '../lib/format';
+import { downloadWebGemmaToOpfs } from '../lib/modelDownload';
 
 interface GemmaEngineDrawerProps {
   open: boolean;
@@ -51,6 +52,11 @@ export const GemmaEngineDrawer: React.FC<GemmaEngineDrawerProps> = ({
   const [loopbackMsg, setLoopbackMsg] = useState<string | null>(null);
   const [testingLoopback, setTestingLoopback] = useState(false);
   const [galleryPaste, setGalleryPaste] = useState('');
+  const [testBusy,setTestBusy] = useState(false);
+  const [testResult,setTestResult] = useState('');
+  const [directProgress,setDirectProgress] = useState<number | null>(null);
+  const [directProgressText,setDirectProgressText] = useState('');
+  const directDownloadRef=useRef<AbortController | null>(null);
 
   if (!open) return null;
 
@@ -99,6 +105,43 @@ export const GemmaEngineDrawer: React.FC<GemmaEngineDrawerProps> = ({
     } finally {
       setBootStage(null);
     }
+  };
+
+  const handleDirectInstall = async () => {
+    if(directDownloadRef.current || bootStage)return;
+    const controller=new AbortController();directDownloadRef.current=controller;
+    setBootError(null);setDirectProgress(0);setDirectProgressText('Preparing phone storage...');
+    try {
+      const info=await downloadWebGemmaToOpfs((percent,message)=>{
+        setDirectProgress(percent);setDirectProgressText(message);
+      },controller.signal);
+      const next={...settings,preferredProvider:'gemma-edge-gpu' as const,
+        cachedModelName:info.fileName,cachedModelSizeMB:info.sizeMB};
+      onUpdateSettings(next);
+      setBootStage('Booting Gemma on WebGPU...');
+      const result=await liteRtlmRepository.initialize({modelPath:info.fileName,
+        backend:Backend.GPU(),maxTokens:next.maxTokens,temperature:next.temperature},next,
+        (pct,stage)=>setBootStage(stage+' ('+pct+'%)'));
+      onNotify('Gemma booted: '+result.modelName+'. Use Test Real Gemma Response to verify actual generation.');
+      await onRefreshStatus();
+    } catch(error) {
+      setBootError(controller.signal.aborted?'Download cancelled. No Hub data changed.':
+        error instanceof Error?error.message:'Model install failed.');
+    } finally {directDownloadRef.current=null;setDirectProgress(null);
+      setDirectProgressText('');setBootStage(null)}
+  };
+
+  const handleTestGeneration=async()=>{
+    setTestBusy(true);setTestResult('');
+    try{
+      const response=await gemmaEngine.generateRaw(
+        'You are a helpful on-device assistant. Answer briefly.',
+        'What is 7 multiplied by 8?',settings);
+      setTestResult(response && response.provider!=='local-rules'
+        ? 'MODEL-GENERATED ['+response.provider+']: '+response.text
+        : 'NO MODEL RESPONSE. The app is currently using rules, not Gemma inference.');
+    } catch(error) {setTestResult('MODEL TEST ERROR: '+(error instanceof Error?error.message:'Unknown error'))}
+    finally{setTestBusy(false);await onRefreshStatus()}
   };
 
   const handleUnloadGpu = async () => {
@@ -236,6 +279,15 @@ export const GemmaEngineDrawer: React.FC<GemmaEngineDrawerProps> = ({
             </div>
           </div>
 
+          <label className="flex gap-3 rounded-xl border border-[#242C37] bg-[#0B0D10] p-3">
+            <input type="checkbox" checked={Boolean(settings.thinkingEnabled)}
+              className="mt-1 h-5 w-5 accent-sky-400"
+              onChange={e=>onUpdateSettings({...settings,thinkingEnabled:e.target.checked})}/>
+            <span className="text-sm text-slate-200"><strong>Gemma 4 Thinking Mode</strong>
+              <span className="mt-1 block text-xs text-slate-400">Optional model reasoning, which may be slower. Thoughts are not shown, and tool requests never execute automatically.</span>
+            </span>
+          </label>
+
           {/* 1. Direct MediaPipe GenAI WebGPU Gemma Loader */}
           <div className="space-y-3 rounded-xl border border-[#242C37] bg-[#0B0D10] p-4">
             <div className="flex items-start justify-between gap-2">
@@ -260,7 +312,7 @@ export const GemmaEngineDrawer: React.FC<GemmaEngineDrawerProps> = ({
             <input
               ref={fileRef}
               type="file"
-              accept=".task,.bin,.litertlm,application/octet-stream"
+              accept=".task,.bin"
               onChange={handlePickModelFile}
               className="hidden"
             />
@@ -311,6 +363,19 @@ export const GemmaEngineDrawer: React.FC<GemmaEngineDrawerProps> = ({
               </p>
             )}
 
+            <div className="space-y-2 border-t border-[#242C37] pt-3 pb-3">
+              <button type="button" onClick={() => void handleDirectInstall()} disabled={directProgress!==null || Boolean(bootStage)}
+                className="min-h-[46px] w-full rounded-xl bg-sky-500 px-3 text-xs font-semibold text-slate-950 disabled:opacity-40">
+                {directProgress!==null?'Installing Gemma on phone...':'Download & Start Embedded Gemma (1.9 GiB)'}
+              </button>
+              {directProgress!==null && <div className="space-y-2" role="status">
+                <p className="text-xs text-sky-200">{directProgressText} · {directProgress}%</p>
+                <progress max="100" value={directProgress} className="w-full" />
+                <button type="button" onClick={()=>directDownloadRef.current?.abort()}
+                  className="min-h-[36px] rounded border border-red-500/50 px-3 text-xs text-red-300">Cancel Download</button>
+              </div>}
+              <p className="text-xs text-slate-400">Starts only after your tap. Downloads the Gemma 4 E2B WebGPU bundle from the LiteRT community to this app's private phone storage. A secure HTTPS origin and sufficient storage are required.</p>
+            </div>
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
@@ -343,6 +408,13 @@ export const GemmaEngineDrawer: React.FC<GemmaEngineDrawerProps> = ({
                   Unload GPU RAM
                 </button>
               )}
+            </div>
+            <div className="mt-3 space-y-2 border-t border-[#242C37] pt-3">
+              <button type="button" onClick={() => void handleTestGeneration()} disabled={testBusy}
+                className="min-h-[42px] w-full rounded-xl border border-sky-500/40 bg-sky-500/15 px-3 text-xs font-semibold text-sky-200 disabled:opacity-40">
+                {testBusy?'Checking model output...':'Test Real Gemma Response'}
+              </button>
+              {testResult && <p role="status" className="whitespace-pre-wrap break-words text-xs text-slate-200">{testResult}</p>}
             </div>
           </div>
 
