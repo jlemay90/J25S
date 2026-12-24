@@ -650,6 +650,7 @@ export default function App() {
             gemmaSettings={state.gemmaSettings}
             gemmaStatus={gemmaStatus}
             onSaveCapture={handleSaveCapture}
+            onAskAgent={handleAskAgent}
             onConsumeDeepLinkFlags={() => {
               setAutoVoice(false);
               setAutoAi(false);
