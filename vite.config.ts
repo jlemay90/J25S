@@ -6,10 +6,30 @@ import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
+  const wasmRoot=path.resolve(import.meta.dirname,'node_modules/@mediapipe/tasks-genai/wasm');
+  const wasmFiles=fs.existsSync(wasmRoot)?fs.readdirSync(wasmRoot).filter(name=>
+    /^genai_wasm(?:_module|_nosimd)?_internal\.(?:wasm|js)$/.test(name)):[];
+  if(!wasmFiles.some(name=>name.endsWith('.wasm')))
+    throw new Error('Bundled MediaPipe WASM runtime unavailable. Install project dependencies.');
   return {
     plugins: [
       react(),
       tailwindcss(),
+      {
+        name:'j-phone-local-gemma',
+        configureServer(server) {
+          server.middlewares.use('/gemma-wasm',(req,res,next)=>{
+            const name=(req.url||'').split('?')[0].slice(1);
+            if(!wasmFiles.includes(name) || req.method!=='GET')return next();
+            res.setHeader('Content-Type',name.endsWith('.js')?'text/javascript':'application/wasm');
+            fs.createReadStream(path.join(wasmRoot,name)).on('error',next).pipe(res);
+          });
+        },
+        generateBundle(){
+          for(const name of wasmFiles)this.emitFile({type:'asset',fileName:'gemma-wasm/'+name,
+            source:fs.readFileSync(path.join(wasmRoot,name))});
+        },
+      },
       VitePWA({
         registerType: 'prompt',
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png', 'manifest.webmanifest'],
@@ -19,6 +39,12 @@ export default defineConfig(() => {
           navigateFallback: null,
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           runtimeCaching: [
+            {
+              urlPattern:({url,sameOrigin})=>sameOrigin && !url.search &&
+                /^\/gemma-wasm\/genai_wasm(?:_module|_nosimd)?_internal\.(?:wasm|js)$/.test(url.pathname),
+              handler:'CacheFirst',
+              options:{cacheName:'j-phone-agent-gemma-0.10.30',cacheableResponse:{statuses:[200]}},
+            },
             {
               urlPattern: ({request, url}) =>
                 request.mode === 'navigate' && !url.pathname.startsWith('/api/'),
@@ -75,8 +101,8 @@ export default defineConfig(() => {
           if (error) {
             return;
           }
-          const distDir = path.resolve(__dirname, 'dist');
-          const srcAssets = path.resolve(__dirname, 'src/assets');
+          const distDir = path.resolve(import.meta.dirname, 'dist');
+          const srcAssets = path.resolve(import.meta.dirname, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
@@ -92,7 +118,7 @@ export default defineConfig(() => {
     resolve: {
       dedupe: ['react', 'react-dom'],
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(import.meta.dirname, '.'),
       },
     },
     server: {
