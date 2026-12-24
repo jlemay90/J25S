@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import {
   ALL_CATEGORIES,
+  AgentCommandResult,
   AiProviderId,
   CaptureItem,
   CategoryTag,
@@ -28,6 +29,7 @@ interface CaptureViewProps {
   gemmaSettings: GemmaRuntimeSettings;
   gemmaStatus: GemmaRuntimeStatus;
   onSaveCapture: (item: Omit<CaptureItem, 'id' | 'createdAt' | 'updatedAt' | 'deletedAt'>) => void;
+  onAskAgent: (query:string) => Promise<AgentCommandResult>;
   onConsumeDeepLinkFlags: () => void;
   onNotify: (msg: string) => void;
 }
@@ -58,6 +60,7 @@ export const CaptureView: React.FC<CaptureViewProps> = ({
   gemmaSettings,
   gemmaStatus,
   onSaveCapture,
+  onAskAgent,
   onConsumeDeepLinkFlags,
   onNotify,
 }) => {
@@ -74,6 +77,10 @@ export const CaptureView: React.FC<CaptureViewProps> = ({
   const [streamPreview, setStreamPreview] = useState('');
   const [aiModeUsed, setAiModeUsed] = useState<AiProviderId | 'manual'>('manual');
   const [autoAiQueued, setAutoAiQueued] = useState(Boolean(autoRunAi));
+  const [chatBusy,setChatBusy] = useState(false);
+  const [chatResult,setChatResult] = useState<AgentCommandResult | null>(null);
+  const [chatError,setChatError] = useState('');
+  const voicePurposeRef=useRef<'capture'|'ask'>('capture');
 
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const rawTextRef = useRef(rawText);
@@ -99,7 +106,9 @@ export const CaptureView: React.FC<CaptureViewProps> = ({
     setInterimText('');
   };
 
-  const startVoice = () => {
+  const startVoice = (purpose:'capture'|'ask'='capture') => {
+    if(chatBusy || aiBusy) return;
+    voicePurposeRef.current=purpose;
     setVoiceError(null);
     const w = window as unknown as {
       SpeechRecognition?: new () => SpeechRecognitionLike;
@@ -147,7 +156,10 @@ export const CaptureView: React.FC<CaptureViewProps> = ({
       rec.onend = () => {
         setIsListening(false);
         setInterimText('');
-        if (autoAiQueued && rawTextRef.current.trim().length > 4) {
+        if (voicePurposeRef.current==='ask' && rawTextRef.current.trim().length > 4) {
+          voicePurposeRef.current='capture';
+          void handleAskGemma(rawTextRef.current);
+        } else if (autoAiQueued && rawTextRef.current.trim().length > 4) {
           setAutoAiQueued(false);
           void handleRunOnPhoneAi(rawTextRef.current);
         }
@@ -226,6 +238,15 @@ export const CaptureView: React.FC<CaptureViewProps> = ({
     }
   };
 
+  const handleAskGemma = async (overrideText?:string) => {
+    const q=(overrideText ?? rawText).trim();
+    if(!q || chatBusy || aiBusy)return;
+    setChatBusy(true);setChatResult(null);setChatError('');
+    try {const r=await onAskAgent(q);setChatResult(r)}
+    catch(e){setChatError(e instanceof Error?e.message:'Local model request failed.')}
+    finally{setChatBusy(false)}
+  };
+
   const handleSave = () => {
     const body = rawText.trim();
     if (!body && !title.trim()) {
@@ -282,7 +303,7 @@ export const CaptureView: React.FC<CaptureViewProps> = ({
           </div>
           <button
             type="button"
-            onClick={isListening ? stopVoice : startVoice}
+            onClick={isListening ? stopVoice : () => startVoice('capture')}
             className={`inline-flex min-h-[48px] items-center gap-2 rounded-xl px-4 text-sm font-semibold transition-all active:scale-[0.98] ${
               isListening
                 ? 'bg-red-500 text-white shadow-lg shadow-red-500/20'
@@ -345,6 +366,26 @@ export const CaptureView: React.FC<CaptureViewProps> = ({
             })}
           </div>
         </div>
+
+        <section className="space-y-3 rounded-xl border border-[#242C37] bg-[#0B0D10] p-3">
+          <button type="button" onClick={() => startVoice('ask')} disabled={chatBusy || aiBusy || isListening}
+            className="min-h-[46px] w-full rounded-xl border border-sky-500/40 bg-sky-500/15 px-4 text-sm font-semibold text-sky-200 disabled:opacity-40">
+            Speak to Gemma — Ask, Don't Save
+          </button>
+          <button type="button" onClick={() => void handleAskGemma()} disabled={!rawText.trim() || chatBusy || aiBusy}
+            className="min-h-[46px] w-full rounded-xl bg-sky-500 px-4 text-sm font-semibold text-slate-950 disabled:opacity-40">
+            {chatBusy ? 'Gemma generating...' : 'Ask Gemma — Get an Answer'}
+          </button>
+          <p className="text-xs text-slate-400">
+            Questions go to the selected in-app AI engine. Notes are not saved automatically.
+            Browser voice transcription may require online speech services; Gemma inference itself is local when loaded.
+          </p>
+          {chatError && <p role="alert" className="text-xs text-red-300">{chatError}</p>}
+          {chatResult && <div role="status" className="space-y-2 rounded-lg border border-[#242C37] bg-[#14181E] p-3">
+            <p className="font-mono text-xs text-sky-300">{chatResult.providerLabel} · {chatResult.latencyMs}ms</p>
+            <p className="whitespace-pre-line text-sm leading-relaxed text-slate-100">{chatResult.reply}</p>
+          </div>}
+        </section>
 
         {/* On-Phone AI Action Row */}
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
