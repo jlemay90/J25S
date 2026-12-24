@@ -66,6 +66,26 @@ export function formatGemmaTurnPrompt(systemInstruction: string, userInput: stri
   return `<start_of_turn>user\n${systemInstruction.trim()}\n\n${userInput.trim()}<end_of_turn>\n<start_of_turn>model\n`;
 }
 
+// Gemma 4 has its own system/user/model delimiters, unlike Gemma 1–3.
+export function formatGemma4Prompt(systemInstruction:string,userInput:string,thinking=false):string {
+  return `<|turn>system\n${thinking ? '<|think|>\n' : ''}${systemInstruction.trim()}<turn|>\n<|turn>user\n${userInput.trim()}<turn|>\n<|turn>model\n`;
+}
+
+// Model thought channels must never be treated as public answers. Tool calls never execute here.
+export function gemma4PublicAnswer(raw:string):string {
+  if(raw.includes('<|tool_call>'))return 'The model requested a tool action, but none was executed.';
+  let s=raw;
+  while(s.includes('<|channel>thought')) {
+    const a=s.indexOf('<|channel>thought');const b=s.indexOf('<channel|>',a);
+    if(b<0)return s.slice(0,a).replaceAll('<|turn>model','').trim();
+    s=s.slice(0,a)+s.slice(b+'<channel|>'.length);
+  }
+  return s.replaceAll('<|turn>model','').replaceAll('<|turn>user','')
+    .replaceAll('<|turn>system','').replaceAll('<turn|>','')
+    .replaceAll('<|think|>','').replaceAll('<|channel>','')
+    .replaceAll('<channel|>','').trim();
+}
+
 // Strict loopback validation: guarantees zero external cloud traffic
 export function isLoopbackUrl(urlStr: string): boolean {
   try {
@@ -335,13 +355,23 @@ class GemmaEdgeController {
     const provider = this.resolveActiveProvider(settings);
 
     if (provider === 'gemma-edge-gpu' && this.mpInstance) {
-      const gemmaPrompt = formatGemmaTurnPrompt(systemInstruction, userPrompt);
-      let acc = '';
-      const result = await this.mpInstance.generateResponse(gemmaPrompt, (partial) => {
-        acc += partial;
-        onStream?.(acc);
-      });
-      return { text: (result || acc).trim(), provider: 'gemma-edge-gpu' };
+      const isGemma4=/gemma[-_]?4/i.test(this.mpModelName ?? '');
+      const gemmaPrompt=isGemma4
+        ? formatGemma4Prompt(systemInstruction,userPrompt,settings.thinkingEnabled)
+        : formatGemmaTurnPrompt(systemInstruction,userPrompt);
+      let acc='';
+      try {
+        const result=await this.mpInstance.generateResponse(gemmaPrompt,(partial)=>{
+          acc+=partial;
+          const publicText=isGemma4?gemma4PublicAnswer(acc):acc;
+          if(publicText)onStream?.(publicText);
+        });
+        const text=isGemma4?gemma4PublicAnswer(result||acc):(result||acc).trim();
+        return text ? {text,provider:'gemma-edge-gpu'} : null;
+      } catch {
+        this.unloadGpuModel();
+        return null;
+      }
     }
 
     if (provider === 'gemma-loopback' && this.loopbackOk && isLoopbackUrl(settings.loopbackUrl)) {
@@ -892,9 +922,7 @@ export async function askGemmaAgent(
     localReply = `Structured as #${cleaned.suggestedTag} ("${cleaned.title}"). Tap below to save straight to IndexedDB.`;
   } else {
     const cleaned = cleanTranscriptDeterministic(trimmed);
-    localReply = `Analyzed locally (#${cleaned.suggestedTag}). You have ${nowCards.length} active NOW card${
-      nowCards.length === 1 ? '' : 's'
-    } and ${activeCaptures.filter((c) => c.status === 'open').length} open captures. Mount your local Gemma .task/.bin model in the top-right Gemma Edge drawer for full generative answers.`;
+    localReply = `Gemma is NOT running inside this app. This is a rule-based note classification (#${cleaned.suggestedTag}), not an AI-generated answer. Open Edge AI to download and start a compatible Gemma WebGPU model.`;
     if (suggestedActions.length === 0) {
       suggestedActions.push({
         type: 'create_capture',
@@ -912,10 +940,8 @@ export async function askGemmaAgent(
 
   return {
     reply: localReply,
-    provider: context.gemmaSettings.preferredProvider === 'edge-gallery' ? 'edge-gallery' : 'local-rules',
-    providerLabel: gemmaEngine.getBadgeText(
-      context.gemmaSettings.preferredProvider === 'edge-gallery' ? 'edge-gallery' : 'local-rules'
-    ),
+    provider: 'local-rules',
+    providerLabel: gemmaEngine.getBadgeText('local-rules'),
     suggestedActions,
     gemmaTurnPrompt,
     latencyMs: Math.round(performance.now() - start),
