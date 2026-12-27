@@ -18,6 +18,13 @@ interface TriggerRecipe {
 
 const READY_RECIPES: TriggerRecipe[] = [
   {
+    id: 'hands-free-talk',
+    name: 'Hands-Free Talk → Phone & Cloud Voice Agent',
+    triggerHint: 'MacroDroid Trigger: Side Button Double-Press / Car Steering Shortcut',
+    query: '?tab=talk&voice=1',
+    icon: 'mic',
+  },
+  {
     id: 'android-auto',
     name: 'Android Auto Connected → DoorDash Quick Calc',
     triggerHint: 'MacroDroid Trigger: Bluetooth / Android Auto Connected',
@@ -34,7 +41,7 @@ const READY_RECIPES: TriggerRecipe[] = [
   {
     id: 'driving-voice',
     name: 'Driving Voice Shortcut → CAPTURE + Voice + On-Phone AI',
-    triggerHint: 'MacroDroid Trigger: Side Button Double-Press / Car Steering Shortcut',
+    triggerHint: 'MacroDroid Trigger: Quick Voice Note Capture while driving',
     query: '?tab=capture&voice=1&ai=1',
     icon: 'mic',
   },
@@ -222,7 +229,9 @@ export const MacroDroidView: React.FC<MacroDroidViewProps> = ({ onTestRoute, onN
                 className="mt-1 min-h-[42px] w-full rounded-xl border border-[#242C37] bg-[#0B0D10] px-2.5 text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
               >
                 <option value="hub">Hub</option>
+                <option value="talk">Talk (Phone &amp; Cloud Voice)</option>
                 <option value="capture">Capture</option>
+                <option value="connect">Connect (Connectors &amp; Skills)</option>
                 <option value="tools">Agent Tools</option>
                 <option value="handoff">Handoff</option>
                 <option value="history">History</option>

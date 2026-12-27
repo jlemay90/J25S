@@ -2,20 +2,25 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   AlertCircle,
+  AudioLines,
   Cpu,
   LayoutGrid,
-  Mic,
-  Share,
+  NotebookPen,
+  Plug,
   WifiOff,
   Wrench,
   X,
-  Zap,
 } from 'lucide-react';
 import {
   ALL_CATEGORIES,
+  AgentSkill,
   AgentSuggestedAction,
+  AgentTarget,
   CaptureItem,
   CategoryTag,
+  CloudAgentSettings,
+  ConnectorItem,
+  ConnectSubTab,
   DoorDashSettings,
   GemmaRuntimeSettings,
   ItemStatus,
@@ -24,6 +29,7 @@ import {
   PortableBackendsConfig,
   TabId,
   ToolSubTab,
+  VoiceChatMessage,
 } from './types';
 import {
   buildFullBackupSnapshot,
@@ -37,14 +43,21 @@ import {
   cleanTranscriptDeterministic,
   GemmaRuntimeStatus,
 } from './lib/gemmaRuntime';
+import {
+  askCloudAgent,
+  CloudAgentServerStatus,
+  dispatchToConnector,
+  fetchCloudAgentStatus,
+} from './lib/cloudAgent';
+import { getLocalCloudApiKey } from './lib/secrets';
 import { liteRtlmRepository } from './lib/LiteRtlmRepository';
 import { downloadTextFile } from './lib/format';
 import { useOnlineStatus } from './hooks/usePWA';
 import { HubView } from './components/HubView';
+import { TalkView } from './components/TalkView';
 import { CaptureView } from './components/CaptureView';
+import { ConnectView } from './components/ConnectView';
 import { AgentToolsView } from './components/AgentToolsView';
-import { MacroDroidView } from './components/MacroDroidView';
-import { HandoffView } from './components/HandoffView';
 import { HistoryView } from './components/HistoryView';
 import { BackendConfigDrawer } from './components/BackendConfigDrawer';
 import { GemmaEngineDrawer } from './components/GemmaEngineDrawer';
@@ -59,21 +72,31 @@ import {
   syncWorkspaceWithAccount,
 } from './lib/cloudSync';
 
-const NAV_TABS: Array<{ id: Exclude<TabId, 'history'>; label: string; icon: React.ComponentType<{ className?: string }> }> = [
+type PrimaryNavTab = 'hub' | 'talk' | 'capture' | 'connect' | 'tools';
+
+const NAV_TABS: Array<{
+  id: PrimaryNavTab;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
   { id: 'hub', label: 'Hub', icon: LayoutGrid },
-  { id: 'capture', label: 'Capture', icon: Mic },
+  { id: 'talk', label: 'Talk', icon: AudioLines },
+  { id: 'capture', label: 'Capture', icon: NotebookPen },
+  { id: 'connect', label: 'Connect', icon: Plug },
   { id: 'tools', label: 'Tools', icon: Wrench },
-  { id: 'triggers', label: 'Triggers', icon: Zap },
-  { id: 'handoff', label: 'Handoff', icon: Share },
 ];
 
 export default function App() {
   const [state, setState] = useState<PersistedAppState>(() => loadStateSync());
   const [activeTab, setActiveTab] = useState<TabId>('hub');
   const [activeTool, setActiveTool] = useState<ToolSubTab>('doordash');
+  const [activeConnectTab, setActiveConnectTab] = useState<ConnectSubTab>('connectors');
   const [captureTag, setCaptureTag] = useState<CategoryTag | undefined>(undefined);
   const [autoVoice, setAutoVoice] = useState(false);
   const [autoAi, setAutoAi] = useState(false);
+  const [talkAutoVoice, setTalkAutoVoice] = useState(false);
+  const [talkLaunchTarget, setTalkLaunchTarget] = useState<AgentTarget | undefined>(undefined);
+  const [talkPrefillPrompt, setTalkPrefillPrompt] = useState<string | null>(null);
   const [homeModeBanner, setHomeModeBanner] = useState(false);
   const [doordashPrefill, setDoordashPrefill] = useState<{
     payout: number;
@@ -91,6 +114,12 @@ export default function App() {
   const [gemmaStatus, setGemmaStatus] = useState<GemmaRuntimeStatus>(() =>
     liteRtlmRepository.getStatus()
   );
+  const [cloudServerStatus, setCloudServerStatus] = useState<CloudAgentServerStatus>({
+    configured: false,
+    defaultModel: 'gemini-helium',
+    availableModels: ['gemini-helium', 'gemini-4-neon', 'gemini-4-carbon', 'gemini-3.5-flash-lite'],
+    reachable: false,
+  });
 
   const isOnline = useOnlineStatus();
   const toastTimerRef = useRef<number | null>(null);
@@ -231,6 +260,39 @@ export default function App() {
     void refreshGemmaStatus();
   }, [refreshGemmaStatus]);
 
+  const refreshCloudStatus = useCallback(async () => {
+    const status = await fetchCloudAgentStatus();
+    setCloudServerStatus(status);
+    const hasLocalKey = Boolean(getLocalCloudApiKey());
+    setState((prev) => {
+      const targetStatus = status.configured || hasLocalKey ? 'connected' : 'disconnected';
+      const existing = prev.connectors.find((c) => c.id === 'conn-gemini-cloud');
+      if (!existing || existing.status === targetStatus) return prev;
+      return {
+        ...prev,
+        connectors: prev.connectors.map((c) =>
+          c.id === 'conn-gemini-cloud'
+            ? {
+                ...c,
+                status: targetStatus,
+                lastTestNote: status.configured
+                  ? `Server GEMINI_API_KEY ready (${status.defaultModel})`
+                  : hasLocalKey
+                    ? 'Device-local API key ready'
+                    : 'Configure server GEMINI_API_KEY or add local key',
+              }
+            : c
+        ),
+      };
+    });
+  }, []);
+
+  useEffect(() => {
+    if (isOnline) {
+      void refreshCloudStatus();
+    }
+  }, [isOnline, refreshCloudStatus]);
+
   // Apply URL Query Deep Links (MacroDroid triggers & note ingestion)
   const applyQueryRoute = useCallback(
     (search: string, replaceUrl = false) => {
@@ -238,9 +300,35 @@ export default function App() {
       if (Array.from(params.keys()).length === 0) return;
 
       const tabParam = params.get('tab')?.toLowerCase();
-      const validTabs: TabId[] = ['hub', 'capture', 'tools', 'triggers', 'handoff', 'history'];
-      if (tabParam && validTabs.includes(tabParam as TabId)) {
+      if (tabParam === 'triggers') {
+        setActiveTab('connect');
+        setActiveConnectTab('triggers');
+      } else if (tabParam === 'handoff') {
+        setActiveTab('connect');
+        setActiveConnectTab('handoff');
+      } else if (
+        tabParam &&
+        (['hub', 'talk', 'capture', 'connect', 'tools', 'history'] as TabId[]).includes(
+          tabParam as TabId
+        )
+      ) {
         setActiveTab(tabParam as TabId);
+      }
+
+      const subParam = params.get('sub')?.toLowerCase();
+      if (
+        subParam === 'connectors' ||
+        subParam === 'skills' ||
+        subParam === 'triggers' ||
+        subParam === 'handoff'
+      ) {
+        setActiveConnectTab(subParam);
+        if (!tabParam) setActiveTab('connect');
+      }
+
+      const agentParam = params.get('agent')?.toLowerCase();
+      if (agentParam === 'phone' || agentParam === 'cloud' || agentParam === 'both') {
+        setTalkLaunchTarget(agentParam);
       }
 
       const toolParam = params.get('tool')?.toLowerCase();
@@ -261,7 +349,13 @@ export default function App() {
         }
       }
 
-      if (params.get('voice') === '1') setAutoVoice(true);
+      if (params.get('voice') === '1') {
+        if (tabParam === 'talk') {
+          setTalkAutoVoice(true);
+        } else {
+          setAutoVoice(true);
+        }
+      }
       if (params.get('ai') === '1') setAutoAi(true);
       if (params.get('mode') === 'home') {
         setHomeModeBanner(true);
@@ -457,17 +551,98 @@ export default function App() {
     setState((prev) => ({ ...prev, gemmaSettings: next }));
   }, []);
 
+  const handleUpdateCloudSettings = useCallback((next: CloudAgentSettings) => {
+    setState((prev) => ({ ...prev, cloudSettings: next }));
+  }, []);
+
+  const handleUpdateConnectors = useCallback((next: ConnectorItem[]) => {
+    setState((prev) => ({ ...prev, connectors: next }));
+  }, []);
+
+  const handleUpdateSkills = useCallback((next: AgentSkill[]) => {
+    setState((prev) => ({ ...prev, skills: next }));
+  }, []);
+
+  const handleUpdateVoiceMessages = useCallback(
+    (updater: (prev: VoiceChatMessage[]) => VoiceChatMessage[]) => {
+      setState((prev) => ({
+        ...prev,
+        voiceHistory: updater(prev.voiceHistory).slice(-50),
+      }));
+    },
+    []
+  );
+
   const handleAskAgent = useCallback(
-    async (query: string) => {
+    async (query: string, voiceMode = false) => {
       return askGemmaAgent(query, {
         captures: state.captures,
         doordashSettings: state.doordashSettings,
         backendsConfig: state.backendsConfig,
         gemmaSettings: state.gemmaSettings,
+        skills: state.skills,
+        connectors: state.connectors,
+        voiceMode,
       });
     },
-    [state.captures, state.doordashSettings, state.backendsConfig, state.gemmaSettings]
+    [
+      state.captures,
+      state.doordashSettings,
+      state.backendsConfig,
+      state.gemmaSettings,
+      state.skills,
+      state.connectors,
+    ]
   );
+
+  const handleAskCloudAgent = useCallback(
+    async (query: string, voiceMode = true, previousInteractionId?: string) => {
+      return askCloudAgent(query, {
+        captures: state.captures,
+        doordashSettings: state.doordashSettings,
+        cloudSettings: state.cloudSettings,
+        skills: state.skills,
+        connectors: state.connectors,
+        history: state.voiceHistory,
+        previousInteractionId,
+        voiceMode,
+      });
+    },
+    [
+      state.captures,
+      state.doordashSettings,
+      state.cloudSettings,
+      state.skills,
+      state.connectors,
+      state.voiceHistory,
+    ]
+  );
+
+  const handleSaveReplyToCapture = useCallback(
+    (userPrompt: string, reply: VoiceChatMessage) => {
+      const cleaned = cleanTranscriptDeterministic(reply.text || userPrompt);
+      handleSaveCapture({
+        title: cleaned.title,
+        rawText: userPrompt ? `Prompt: ${userPrompt}\n\n${reply.providerLabel}:\n${reply.text}` : reply.text,
+        cleanedBullets: cleaned.cleanedBullets,
+        category: cleaned.suggestedTag,
+        status: 'open',
+        pinnedNow: false,
+        aiModeUsed: reply.agentTarget === 'cloud' ? 'gemini-cloud' : gemmaStatus.activeProvider,
+      });
+    },
+    [gemmaStatus.activeProvider, handleSaveCapture]
+  );
+
+  const handleTrySkillInTalk = useCallback((skill: AgentSkill) => {
+    setState((prev) => ({
+      ...prev,
+      skills: prev.skills.map((s) => (s.id === skill.id ? { ...s, enabled: true } : s)),
+    }));
+    setTalkLaunchTarget(skill.targetAgent);
+    setTalkPrefillPrompt(skill.triggers[0] || `Use the ${skill.name} skill`);
+    setActiveTab('talk');
+  }, []);
 
   const handleExecuteAgentAction = useCallback(
     (action: AgentSuggestedAction) => {
@@ -504,8 +679,28 @@ export default function App() {
         case 'navigate':
           if (action.payload.tool) setActiveTool(action.payload.tool);
           if (action.payload.tag) setCaptureTag(action.payload.tag);
-          setActiveTab(action.payload.tab);
+          if (action.payload.connectTab) setActiveConnectTab(action.payload.connectTab);
+          if (action.payload.tab === 'triggers') {
+            setActiveConnectTab('triggers');
+            setActiveTab('connect');
+          } else if (action.payload.tab === 'handoff') {
+            setActiveConnectTab('handoff');
+            setActiveTab('connect');
+          } else {
+            setActiveTab(action.payload.tab);
+          }
           break;
+        case 'trigger_connector': {
+          const conn = stateRef.current.connectors.find((c) => c.id === action.payload.connectorId);
+          if (!conn) {
+            notify('Connector not found.');
+            break;
+          }
+          void dispatchToConnector(conn, { text: action.payload.text }).then((res) => {
+            notify(res.message);
+          });
+          break;
+        }
       }
     },
     [gemmaStatus.activeProvider, handleSaveCapture, handleUpdateStatus, notify]
@@ -524,10 +719,27 @@ export default function App() {
     [state.captures]
   );
 
+  const activeSkillCount = useMemo(
+    () => state.skills.filter((s) => s.enabled).length,
+    [state.skills]
+  );
+
+  const connectedConnectorCount = useMemo(
+    () => state.connectors.filter((c) => c.enabled && c.status === 'connected').length,
+    [state.connectors]
+  );
+
   const isEdgeActive =
     gemmaStatus.activeProvider === 'gemma-edge-gpu' ||
     gemmaStatus.activeProvider === 'gemma-loopback' ||
     gemmaStatus.activeProvider === 'chrome-ai';
+
+  const isNavTabActive = (tabId: PrimaryNavTab): boolean => {
+    if (tabId === 'hub') return activeTab === 'hub' || activeTab === 'history';
+    if (tabId === 'connect')
+      return activeTab === 'connect' || activeTab === 'triggers' || activeTab === 'handoff';
+    return activeTab === tabId;
+  };
 
   return (
     <div className="flex h-[100dvh] min-h-[100dvh] w-full flex-col overflow-hidden bg-[#0B0D10] text-slate-100">
@@ -543,9 +755,9 @@ export default function App() {
           </button>
 
           {/* Desktop 5-link Navigation */}
-          <nav aria-label="Primary navigation" className="hidden items-center gap-6 md:flex">
+          <nav aria-label="Primary" className="hidden items-center gap-6 md:flex">
             {NAV_TABS.map((tab) => {
-              const active = activeTab === tab.id || (tab.id === 'hub' && activeTab === 'history');
+              const active = isNavTabActive(tab.id);
               return (
                 <button
                   key={tab.id}
@@ -627,6 +839,8 @@ export default function App() {
             gemmaStatus={gemmaStatus}
             lastBackupAt={state.lastBackupAt}
             homeModeBanner={homeModeBanner}
+            activeSkillCount={activeSkillCount}
+            connectedConnectorCount={connectedConnectorCount}
             onDismissHomeMode={() => setHomeModeBanner(false)}
             onUpdateStatus={handleUpdateStatus}
             onTogglePin={handleTogglePin}
@@ -634,10 +848,49 @@ export default function App() {
             onOpenGemmaDrawer={() => setGemmaDrawerOpen(true)}
             onOpenHistory={() => setActiveTab('history')}
             onOpenCapture={() => setActiveTab('capture')}
+            onOpenTalk={(startVoice) => {
+              if (startVoice) setTalkAutoVoice(true);
+              setActiveTab('talk');
+            }}
+            onOpenConnect={(subTab) => {
+              setActiveConnectTab(subTab);
+              setActiveTab('connect');
+            }}
             onExportBackup={handleExportBackup}
             onImportSnapshotText={handleImportSnapshotText}
             onAskAgent={handleAskAgent}
             onExecuteAgentAction={handleExecuteAgentAction}
+            onNotify={notify}
+          />
+        )}
+
+        {activeTab === 'talk' && (
+          <TalkView
+            messages={state.voiceHistory}
+            onUpdateMessages={handleUpdateVoiceMessages}
+            gemmaStatus={gemmaStatus}
+            cloudSettings={state.cloudSettings}
+            cloudServerStatus={cloudServerStatus}
+            onUpdateCloudSettings={handleUpdateCloudSettings}
+            skills={state.skills}
+            connectors={state.connectors}
+            isOnline={isOnline}
+            autoStartVoice={talkAutoVoice}
+            initialTarget={talkLaunchTarget}
+            prefillPrompt={talkPrefillPrompt}
+            onConsumeLaunchFlags={() => {
+              setTalkAutoVoice(false);
+              setTalkPrefillPrompt(null);
+            }}
+            onAskPhoneAgent={handleAskAgent}
+            onAskCloudAgent={handleAskCloudAgent}
+            onExecuteAgentAction={handleExecuteAgentAction}
+            onSaveReplyToCapture={handleSaveReplyToCapture}
+            onOpenConnect={(subTab) => {
+              setActiveConnectTab(subTab);
+              setActiveTab('connect');
+            }}
+            onOpenGemmaDrawer={() => setGemmaDrawerOpen(true)}
             onNotify={notify}
           />
         )}
@@ -655,6 +908,29 @@ export default function App() {
               setAutoVoice(false);
               setAutoAi(false);
             }}
+            onNotify={notify}
+          />
+        )}
+
+        {(activeTab === 'connect' || activeTab === 'triggers' || activeTab === 'handoff') && (
+          <ConnectView
+            activeSubTab={activeConnectTab}
+            onSelectSubTab={setActiveConnectTab}
+            connectors={state.connectors}
+            onUpdateConnectors={handleUpdateConnectors}
+            skills={state.skills}
+            onUpdateSkills={handleUpdateSkills}
+            cloudSettings={state.cloudSettings}
+            onUpdateCloudSettings={handleUpdateCloudSettings}
+            cloudServerStatus={cloudServerStatus}
+            onRefreshCloudStatus={refreshCloudStatus}
+            captures={state.captures}
+            backendsConfig={state.backendsConfig}
+            gemmaSettings={state.gemmaSettings}
+            gemmaStatus={gemmaStatus}
+            onTestRoute={(qs) => applyQueryRoute(qs, false)}
+            onTrySkillInTalk={handleTrySkillInTalk}
+            onOpenGemmaDrawer={() => setGemmaDrawerOpen(true)}
             onNotify={notify}
           />
         )}
@@ -683,23 +959,6 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'triggers' && (
-          <MacroDroidView
-            onTestRoute={(qs) => applyQueryRoute(qs, false)}
-            onNotify={notify}
-          />
-        )}
-
-        {activeTab === 'handoff' && (
-          <HandoffView
-            captures={state.captures}
-            backendsConfig={state.backendsConfig}
-            gemmaSettings={state.gemmaSettings}
-            gemmaStatus={gemmaStatus}
-            onNotify={notify}
-          />
-        )}
-
         {activeTab === 'history' && (
           <HistoryView
             captures={state.captures}
@@ -717,13 +976,13 @@ export default function App() {
 
       {/* Mobile 5-Tab Bottom Navigation Bar (Pinned inside 100dvh flex shell so never clipped by iframes or browser bars) */}
       <nav
-        aria-label="Mobile bottom navigation"
+        aria-label="Mobile bottom"
         className="z-30 shrink-0 border-t border-[#242C37] bg-[#0B0D10]/98 backdrop-blur-md pb-safe md:hidden"
       >
         <div className="grid h-16 grid-cols-5 items-center px-1">
           {NAV_TABS.map((tab) => {
             const Icon = tab.icon;
-            const active = activeTab === tab.id || (tab.id === 'hub' && activeTab === 'history');
+            const active = isNavTabActive(tab.id);
             return (
               <button
                 key={tab.id}

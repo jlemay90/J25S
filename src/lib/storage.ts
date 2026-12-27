@@ -1,7 +1,10 @@
 import {
   ALL_CATEGORIES,
+  AgentSkill,
   CaptureItem,
   CategoryTag,
+  CloudAgentSettings,
+  ConnectorItem,
   DoorDashSettings,
   GemmaRuntimeSettings,
   HubItemExport,
@@ -9,6 +12,7 @@ import {
   JokeCard,
   PersistedAppState,
   PortableBackendsConfig,
+  VoiceChatMessage,
 } from '../types';
 
 const LS_KEY = 'j_phone_agent_state_v1';
@@ -62,6 +66,222 @@ export const DEFAULT_GEMMA_SETTINGS: GemmaRuntimeSettings = {
   cachedModelSizeMB: null,
   wasmPath: '/gemma-wasm',
 };
+
+export const DEFAULT_CLOUD_SETTINGS: CloudAgentSettings = {
+  enabled: true,
+  provider: 'gemini-cloud',
+  model: 'gemini-helium',
+  customEndpointUrl: '',
+  voiceName: 'auto',
+  voiceRate: 1.05,
+  autoSpeakReplies: true,
+  handsFreeLoop: false,
+  defaultTarget: 'phone',
+  includeNowContext: true,
+  includeActiveSkills: true,
+};
+
+export const DEFAULT_CONNECTORS: ConnectorItem[] = [
+  {
+    id: 'conn-gemma-edge',
+    name: 'On-Phone Gemma Edge',
+    category: 'device',
+    description:
+      'Private local Gemma 4 / WebGPU, 127.0.0.1 loopback, and Chrome Prompt API runtime running directly on your handset.',
+    status: 'connected',
+    enabled: true,
+    authType: 'local-loopback',
+    capabilities: ['Offline voice chat', 'Capture structuring', 'Zero-cloud triage'],
+    agentScope: 'phone',
+    lastTestedAt: null,
+    lastTestNote: 'Always ready on device',
+    builtIn: true,
+  },
+  {
+    id: 'conn-gemini-cloud',
+    name: 'Gemini Cloud Agent',
+    category: 'cloud-ai',
+    description:
+      'High-reasoning Google Gemini Interactions API (Gemini Helium / 4 Neon / 4 Carbon) via server or device-local BYOK key.',
+    status: 'disconnected',
+    enabled: true,
+    endpointUrl: '/api/cloud-agent/chat',
+    authType: 'api-key',
+    capabilities: ['Multi-turn cloud chat', 'Deep analysis', 'Skill orchestration'],
+    agentScope: 'cloud',
+    lastTestedAt: null,
+    lastTestNote: 'Configure server GEMINI_API_KEY or add local key',
+    builtIn: true,
+  },
+  {
+    id: 'conn-j-command-os',
+    name: 'J Command OS Hub',
+    category: 'productivity',
+    description:
+      'Portable hub_items JSON & Firebase account sync bridge between Phone Local and your desktop command hub.',
+    status: 'connected',
+    enabled: true,
+    authType: 'oauth-bridge',
+    capabilities: ['Sync NOW cards', 'Export hub_items JSON', 'Cross-device state'],
+    agentScope: 'both',
+    lastTestedAt: null,
+    lastTestNote: 'Portable snapshot & account sync active',
+    builtIn: true,
+  },
+  {
+    id: 'conn-macrodroid',
+    name: 'MacroDroid Android Bridge',
+    category: 'device',
+    description:
+      'Zero-secret Android deep-link triggers for Android Auto, arriving home, side-button voice capture, and stage timer.',
+    status: 'connected',
+    enabled: true,
+    authType: 'none',
+    capabilities: ['Launch Talk hands-free', 'Auto-ingest notes', 'Android Auto triggers'],
+    agentScope: 'phone',
+    lastTestedAt: null,
+    lastTestNote: 'Ready in Connect → Triggers',
+    builtIn: true,
+  },
+  {
+    id: 'conn-mcp-server',
+    name: 'Remote MCP Server',
+    category: 'mcp',
+    description:
+      'Connect any Model Context Protocol (MCP) HTTP endpoint to expose external tools, repos, or databases to your Cloud Agent.',
+    status: 'disconnected',
+    enabled: false,
+    endpointUrl: '',
+    authType: 'bearer',
+    capabilities: ['External tool calls', 'Structured context', 'Custom APIs'],
+    agentScope: 'cloud',
+    lastTestedAt: null,
+    lastTestNote: 'Add your MCP server URL to connect',
+    builtIn: true,
+  },
+  {
+    id: 'conn-webhook-automation',
+    name: 'Automation Webhook (n8n / Zapier / Make)',
+    category: 'webhook',
+    description:
+      'Dispatch voice commands, saved captures, or agent replies directly to your personal automation webhook.',
+    status: 'disconnected',
+    enabled: false,
+    endpointUrl: '',
+    authType: 'bearer',
+    capabilities: ['POST voice notes', 'Trigger automations', 'Forward briefs'],
+    agentScope: 'both',
+    lastTestedAt: null,
+    lastTestNote: 'Paste a webhook URL and tap Test',
+    builtIn: true,
+  },
+  {
+    id: 'conn-google-workspace',
+    name: 'Google Workspace Bridge',
+    category: 'productivity',
+    description:
+      'Connect a Calendar, Gmail, or Drive webhook / Apps Script URL so your agents can draft emails or check schedule context.',
+    status: 'disconnected',
+    enabled: false,
+    endpointUrl: '',
+    authType: 'oauth-bridge',
+    capabilities: ['Calendar context', 'Draft replies', 'Drive handoff'],
+    agentScope: 'cloud',
+    lastTestedAt: null,
+    lastTestNote: 'Optional webhook or Apps Script bridge',
+    builtIn: true,
+  },
+];
+
+export const DEFAULT_SKILLS: AgentSkill[] = [
+  {
+    id: 'skill-voice-concierge',
+    name: 'Hands-Free Voice Concierge',
+    slug: 'voice-concierge',
+    description: 'Keeps spoken replies crisp, natural, and scannable while driving or walking.',
+    instructions:
+      'Respond in natural spoken English: 2 to 4 short sentences max unless the user explicitly asks for a deep dive. Avoid raw markdown symbols, tables, or long bullet dumps when speaking aloud. Lead with the direct answer first.',
+    triggers: ['quick question', 'hey agent', 'brief me', 'hands free'],
+    targetAgent: 'both',
+    enabled: true,
+    category: 'voice',
+    builtIn: true,
+    updatedAt: new Date().toISOString(),
+  },
+  {
+    id: 'skill-now-triage',
+    name: 'NOW Priority Triage',
+    slug: 'now-triage',
+    description: 'Evaluates your active 3-slot NOW deck and open backlog to pick the highest-leverage next move.',
+    instructions:
+      'Inspect the user’s active NOW focus cards and open/waiting counts. Recommend one clear next move, call out stale waiting items, and keep the NOW deck strictly capped at 3 active priorities.',
+    triggers: ['triage my now list', 'what should i do next', 'priorities today'],
+    targetAgent: 'both',
+    enabled: true,
+    requiredConnectors: ['conn-j-command-os'],
+    category: 'productivity',
+    builtIn: true,
+    updatedAt: new Date().toISOString(),
+  },
+  {
+    id: 'skill-doordash-strategist',
+    name: 'DoorDash Shift Strategist',
+    slug: 'doordash-strategist',
+    description: 'Scores spoken delivery offers instantly against your $/mile, net hourly, and gas targets.',
+    instructions:
+      'When the user mentions a delivery payout, miles, and/or minutes, immediately calculate $/mile and net $/hr after gas using their DoorDash thresholds. Give a decisive KEEP or SKIP verdict in the very first sentence.',
+    triggers: ['check $14 for 5 miles', 'keep or skip', 'doordash offer'],
+    targetAgent: 'phone',
+    enabled: true,
+    requiredConnectors: ['conn-gemma-edge'],
+    category: 'doordash',
+    builtIn: true,
+    updatedAt: new Date().toISOString(),
+  },
+  {
+    id: 'skill-comedy-punchup',
+    name: 'Stand-Up Comedy Punch-Up',
+    slug: 'comedy-punchup',
+    description: 'Tightens spoken premises into sharp setups, escalation tags, and callback closers.',
+    instructions:
+      'Act as a razor-sharp stand-up comedy writer. Trim throat-clearing, sharpen the premise into one punchy setup, pitch 2 to 3 escalating tags, and suggest one callback to tie into the user’s existing bits.',
+    triggers: ['punch up this bit', 'comedy premise', 'new joke tag'],
+    targetAgent: 'both',
+    enabled: true,
+    category: 'comedy',
+    builtIn: true,
+    updatedAt: new Date().toISOString(),
+  },
+  {
+    id: 'skill-cloud-analyst',
+    name: 'Cloud Deep Analyst',
+    slug: 'cloud-analyst',
+    description: 'Uses Cloud Agent reasoning for technical architecture, research, and multi-step execution plans.',
+    instructions:
+      'When running on the Cloud Agent, synthesize structured, step-by-step plans with trade-offs, edge cases, and concrete next actions. Offer to package key outputs for J Command OS handoff when appropriate.',
+    triggers: ['research', 'compare options', 'architect', 'deep dive'],
+    targetAgent: 'cloud',
+    enabled: true,
+    requiredConnectors: ['conn-gemini-cloud'],
+    category: 'research',
+    builtIn: true,
+    updatedAt: new Date().toISOString(),
+  },
+  {
+    id: 'skill-decision-coach',
+    name: '3-Question Impulse Gate',
+    slug: 'decision-coach',
+    description: 'Applies a fast reality check (deadline, low cost, reversible) before impulse purchases or side quests.',
+    instructions:
+      'Whenever the user asks whether to buy something or start a new project, test three gates: urgent deadline, low cash/energy cost, and easy reversibility. Recommend EXECUTE NOW, SLEEP ON IT 24H, or SKIP.',
+    triggers: ['should i buy', 'decision check', 'worth starting'],
+    targetAgent: 'phone',
+    enabled: false,
+    category: 'productivity',
+    builtIn: true,
+    updatedAt: new Date().toISOString(),
+  },
+];
 
 function createStarterState(): PersistedAppState {
   const now = Date.now();
@@ -186,12 +406,16 @@ function createStarterState(): PersistedAppState {
   ];
 
   return {
-    version: 1,
+    version: 2,
     captures,
     backendsConfig: DEFAULT_BACKENDS_CONFIG,
     doordashSettings: DEFAULT_DOORDASH_SETTINGS,
     jokeCards,
     gemmaSettings: DEFAULT_GEMMA_SETTINGS,
+    cloudSettings: DEFAULT_CLOUD_SETTINGS,
+    connectors: DEFAULT_CONNECTORS,
+    skills: DEFAULT_SKILLS,
+    voiceHistory: [],
     lastBackupAt: null,
   };
 }
@@ -278,7 +502,7 @@ export async function saveState(state: PersistedAppState): Promise<void> {
 function hydrateState(partial: Partial<PersistedAppState>): PersistedAppState {
   const starter = createStarterState();
   return {
-    version: 1,
+    version: 2,
     captures: Array.isArray(partial.captures) ? partial.captures : starter.captures,
     backendsConfig:
       partial.backendsConfig && partial.backendsConfig.backends
@@ -293,6 +517,21 @@ function hydrateState(partial: Partial<PersistedAppState>): PersistedAppState {
       ...DEFAULT_GEMMA_SETTINGS,
       ...(partial.gemmaSettings ?? {}),
     },
+    cloudSettings: {
+      ...DEFAULT_CLOUD_SETTINGS,
+      ...(partial.cloudSettings ?? {}),
+    },
+    connectors:
+      Array.isArray(partial.connectors) && partial.connectors.length > 0
+        ? partial.connectors
+        : starter.connectors,
+    skills:
+      Array.isArray(partial.skills) && partial.skills.length > 0
+        ? partial.skills
+        : starter.skills,
+    voiceHistory: Array.isArray(partial.voiceHistory)
+      ? (partial.voiceHistory as VoiceChatMessage[]).slice(-50)
+      : [],
     lastBackupAt: partial.lastBackupAt ?? null,
   };
 }
@@ -462,6 +701,9 @@ export function buildFullBackupSnapshot(state: PersistedAppState): string {
     backends_config: state.backendsConfig,
     doordash_settings: state.doordashSettings,
     joke_cards: state.jokeCards,
+    cloud_settings: state.cloudSettings,
+    connectors: state.connectors.map(({ credentialHint: _hint, ...rest }) => rest),
+    skills: state.skills,
     captures: state.captures,
     hub_items: buildHubItemsExport(state.captures),
   };
@@ -587,6 +829,16 @@ export function mergeImportedSnapshot(
       jokeCards: Array.isArray(parsed.joke_cards)
         ? (parsed.joke_cards as JokeCard[])
         : current.jokeCards,
+      cloudSettings:
+        parsed.cloud_settings && typeof parsed.cloud_settings === 'object'
+          ? { ...current.cloudSettings, ...(parsed.cloud_settings as Partial<CloudAgentSettings>) }
+          : current.cloudSettings,
+      connectors: Array.isArray(parsed.connectors)
+        ? (parsed.connectors as ConnectorItem[])
+        : current.connectors,
+      skills: Array.isArray(parsed.skills)
+        ? (parsed.skills as AgentSkill[])
+        : current.skills,
     },
     importedCount,
     updatedBackends,

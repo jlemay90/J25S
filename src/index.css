@@ -71,3 +71,71 @@ body,
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Native <dialog> modal scroll containment & backdrop (Modern Web Guidance) */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  background: rgba(5, 8, 12, 0.78);
+  backdrop-filter: blur(4px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Accessible visually-hidden utility */
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+/* Accessible switch control styling with progressive enhancement for <input type="checkbox" switch> */
+input[type="checkbox"][switch].j-switch {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  width: 42px;
+  height: 24px;
+  border-radius: 9999px;
+  background-color: #242C37;
+  border: 1px solid #334155;
+  cursor: pointer;
+  flex-shrink: 0;
+  margin: 0;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+input[type="checkbox"][switch].j-switch::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  background-color: #CBD5E1;
+  transition: transform 150ms ease, background-color 150ms ease;
+}
+
+input[type="checkbox"][switch].j-switch:checked {
+  background-color: #0EA5E9;
+  border-color: #38BDF8;
+}
+
+input[type="checkbox"][switch].j-switch:checked::before {
+  transform: translateX(18px);
+  background-color: #0B0D10;
+}
+
+input[type="checkbox"][switch].j-switch:focus-visible {
+  outline: 3px solid #38BDF8;
+  outline-offset: 3px;
+}

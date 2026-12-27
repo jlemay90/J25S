@@ -1,10 +1,12 @@
 import {
   AgentCommandResult,
+  AgentSkill,
   AgentSuggestedAction,
   AiProviderId,
   CaptureItem,
   CategoryTag,
   ComedyPunchup,
+  ConnectorItem,
   DoorDashSettings,
   GemmaRuntimeSettings,
   PortableBackendsConfig,
@@ -127,16 +129,17 @@ class GemmaEdgeController {
     const webGpuSupported = this.isWebGpuSupported();
 
     // 1. Check Chrome Built-in Prompt API (LanguageModel / window.ai)
+    // Only mark available when already downloaded & ready so auto mode never blocks on a multi-GB download
     let chromeAiAvailable = false;
     try {
       const lm = window.LanguageModel ?? window.ai?.languageModel;
       if (lm) {
         if (typeof lm.availability === 'function') {
           const avail = await lm.availability();
-          chromeAiAvailable = avail === 'available' || avail === 'downloadable' || avail === 'downloading';
+          chromeAiAvailable = avail === 'available';
         } else if (typeof lm.capabilities === 'function') {
           const cap = await lm.capabilities();
-          chromeAiAvailable = cap.available === 'readily' || cap.available === 'after-download';
+          chromeAiAvailable = cap.available === 'readily';
         }
       }
     } catch {
@@ -186,6 +189,10 @@ class GemmaEdgeController {
         return 'On-Phone AI: Active';
       case 'edge-gallery':
         return 'AI Edge Gallery Bridge';
+      case 'gemini-cloud':
+        return 'Gemini Cloud Agent';
+      case 'cloud-custom':
+        return 'Custom Cloud Agent';
       case 'local-rules':
       default:
         return 'Local Rules Mode';
@@ -202,6 +209,10 @@ class GemmaEdgeController {
         return 'Chrome built-in on-device Prompt API (Gemini Nano)';
       case 'edge-gallery':
         return 'Formats Gemma <start_of_turn> prompts for Google AI Edge Gallery app';
+      case 'gemini-cloud':
+        return 'Google Gemini Cloud Interactions API';
+      case 'cloud-custom':
+        return 'User-configured OpenAI-compatible Cloud Agent';
       case 'local-rules':
       default:
         return 'Instant offline deterministic engine (0 MB GPU RAM)';
@@ -431,14 +442,25 @@ class GemmaEdgeController {
       try {
         const lm = window.LanguageModel ?? window.ai?.languageModel;
         if (lm) {
-          if (!this.chromeSession) {
-            this.chromeSession = await lm.create({ systemPrompt: systemInstruction });
-          }
-          const out = await this.chromeSession.prompt(userPrompt);
+          const runWithTimeout = async () => {
+            this.chromeSession?.destroy?.();
+            this.chromeSession = await lm.create({
+              initialPrompts: [{ role: 'system', content: systemInstruction }],
+              systemPrompt: systemInstruction,
+            });
+            return this.chromeSession.prompt(userPrompt);
+          };
+          const out = await Promise.race([
+            runWithTimeout(),
+            new Promise<string>((_, reject) =>
+              window.setTimeout(() => reject(new Error('Chrome AI timeout')), 20_000)
+            ),
+          ]);
           onStream?.(out);
           return { text: out.trim(), provider: 'chrome-ai' };
         }
       } catch {
+        this.chromeSession?.destroy?.();
         this.chromeSession = null;
       }
     }
@@ -796,6 +818,9 @@ export async function askGemmaAgent(
     doordashSettings: DoorDashSettings;
     backendsConfig: PortableBackendsConfig;
     gemmaSettings: GemmaRuntimeSettings;
+    skills?: AgentSkill[];
+    connectors?: ConnectorItem[];
+    voiceMode?: boolean;
   },
   onStream?: (partial: string) => void
 ): Promise<AgentCommandResult> {
@@ -804,6 +829,16 @@ export async function askGemmaAgent(
   const activeCaptures = context.captures.filter((c) => !c.deletedAt);
   const nowCards = activeCaptures.filter((c) => c.pinnedNow && c.status !== 'done').slice(0, 3);
 
+  const activePhoneSkills = (context.skills ?? []).filter(
+    (s) => s.enabled && (s.targetAgent === 'phone' || s.targetAgent === 'both')
+  );
+  const connectedPhoneConnectors = (context.connectors ?? []).filter(
+    (c) =>
+      c.enabled &&
+      c.status === 'connected' &&
+      (c.agentScope === 'phone' || c.agentScope === 'both')
+  );
+
   const stateSummary = [
     `Primary writer: ${context.backendsConfig.primary_writer}`,
     `Active NOW cards (${nowCards.length}/3): ${nowCards.map((c) => `[${c.id}] ${c.title} (${c.status})`).join(' | ') || 'none'}`,
@@ -811,9 +846,20 @@ export async function askGemmaAgent(
       activeCaptures.filter((c) => c.status === 'waiting').length
     }, Done: ${activeCaptures.filter((c) => c.status === 'done').length}`,
     `DoorDash rules: >=$${context.doordashSettings.minDollarsPerMile.toFixed(2)}/mi, >=$${context.doordashSettings.minNetHourly.toFixed(0)}/hr net, gas $${context.doordashSettings.gasCostPerMile.toFixed(2)}/mi`,
-  ].join('\n');
+    activePhoneSkills.length > 0
+      ? `Active skills: ${activePhoneSkills.map((s) => `${s.name} (${s.instructions.slice(0, 140)})`).join(' | ')}`
+      : '',
+    connectedPhoneConnectors.length > 0
+      ? `Connected phone connectors: ${connectedPhoneConnectors.map((c) => c.name).join(', ')}`
+      : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
 
-  const systemInstruction = `You are J Phone Agent, an on-phone Google Gemma smart assistant on Samsung Galaxy S25 Ultra. Be concise, tactical, and grounded in the user's local state below:\n${stateSummary}`;
+  const voiceRule = context.voiceMode
+    ? ' Reply in natural spoken English (2-3 crisp sentences) with no raw markdown symbols.'
+    : '';
+  const systemInstruction = `You are J Phone Agent, an on-phone Google Gemma smart assistant on Samsung Galaxy S25 Ultra.${voiceRule} Be concise, tactical, and grounded in the user's local state below:\n${stateSummary}`;
   const gemmaTurnPrompt = formatGemmaTurnPrompt(systemInstruction, trimmed);
 
   // Extract deterministic actionable intents from the user's command (runs alongside Gemma)
@@ -877,8 +923,15 @@ export async function askGemmaAgent(
     });
   }
 
-  // 4. Detect stage timer / comedy / handoff navigation requests
-  if (/\b(timer|set|stage|open mic)\b/i.test(trimmed)) {
+  // 4. Detect comedy punch-up, connectors/skills, stage timer, or handoff navigation requests
+  const isComedyPunch = /\b(punch ?up|comedy|joke|bit|premise|tag|callback)\b/i.test(trimmed);
+  if (/\b(connector|skill|mcp|webhook|plugin)\b/i.test(trimmed)) {
+    suggestedActions.push({
+      type: 'navigate',
+      label: 'Open Connectors & Skills',
+      payload: { tab: 'connect', connectTab: /\bskill\b/i.test(trimmed) ? 'skills' : 'connectors' },
+    });
+  } else if (/\b(timer|set|stage|open mic)\b/i.test(trimmed)) {
     suggestedActions.push({
       type: 'navigate',
       label: 'Open Stand-Up Set Timer',
@@ -888,9 +941,23 @@ export async function askGemmaAgent(
     suggestedActions.push({
       type: 'navigate',
       label: 'Open Handoff Export',
-      payload: { tab: 'handoff' },
+      payload: { tab: 'connect', connectTab: 'handoff' },
     });
   }
+
+  const webhookConn = connectedPhoneConnectors.find(
+    (c) => c.category === 'webhook' && Boolean(c.endpointUrl?.trim())
+  );
+  if (webhookConn && /\b(send|dispatch|webhook|forward|trigger)\b/i.test(trimmed)) {
+    suggestedActions.push({
+      type: 'trigger_connector',
+      label: `Dispatch to ${webhookConn.name}`,
+      payload: { connectorId: webhookConn.id, text: trimmed },
+    });
+  }
+
+  const skillsApplied = activePhoneSkills.map((s) => s.name);
+  const connectorsUsed = connectedPhoneConnectors.map((c) => c.name);
 
   // Run on-phone Gemma / Chrome AI if active
   const raw = await gemmaEngine.generateRaw(systemInstruction, trimmed, context.gemmaSettings, onStream);
@@ -902,6 +969,8 @@ export async function askGemmaAgent(
       suggestedActions,
       gemmaTurnPrompt,
       latencyMs: Math.round(performance.now() - start),
+      skillsApplied,
+      connectorsUsed,
     };
   }
 
@@ -917,12 +986,30 @@ export async function askGemmaAgent(
             .map((c, i) => `${i + 1}. ${c.title} (#${c.category}${c.pinnedNow ? ' · Pinned' : ''})`)
             .join('\n')}`
         : 'Your queue is clear—no open items waiting. Use Capture to log your next move.';
+  } else if (isComedyPunch) {
+    const punchup = tightenComedyDeterministic(trimmed);
+    localReply = `Setup: ${punchup.setup}\nTag: ${punchup.tags[0] ?? ''}\nCallback: ${punchup.callbackIdea ?? ''}`;
+    suggestedActions.push({
+      type: 'create_capture',
+      label: 'Save Punch-Up to #Comedy',
+      payload: {
+        title: cleanTranscriptDeterministic(trimmed).title,
+        rawText: trimmed,
+        cleanedBullets: [punchup.setup, ...punchup.tags],
+        category: 'Comedy',
+        pinnedNow: false,
+      },
+    });
   } else if (isCaptureCmd) {
     const cleaned = cleanTranscriptDeterministic(trimmed);
     localReply = `Structured as #${cleaned.suggestedTag} ("${cleaned.title}"). Tap below to save straight to IndexedDB.`;
   } else {
     const cleaned = cleanTranscriptDeterministic(trimmed);
-    localReply = `Gemma is NOT running inside this app. This is a rule-based note classification (#${cleaned.suggestedTag}), not an AI-generated answer. Open Edge AI to download and start a compatible Gemma WebGPU model.`;
+    const skillNote =
+      activePhoneSkills.length > 0
+        ? ` (${activePhoneSkills.length} phone skill${activePhoneSkills.length === 1 ? '' : 's'} active)`
+        : '';
+    localReply = `Gemma is NOT running inside this app yet, so Local Rules Mode classified this as #${cleaned.suggestedTag}${skillNote}. Switch to Cloud Agent above for live cloud reasoning, or open Edge AI to boot Gemma WebGPU locally.`;
     if (suggestedActions.length === 0) {
       suggestedActions.push({
         type: 'create_capture',
@@ -945,5 +1032,7 @@ export async function askGemmaAgent(
     suggestedActions,
     gemmaTurnPrompt,
     latencyMs: Math.round(performance.now() - start),
+    skillsApplied,
+    connectorsUsed,
   };
 }

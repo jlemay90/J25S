@@ -6,7 +6,9 @@ import {
   Cpu,
   Database,
   Download,
+  Mic,
   PinOff,
+  Plug,
   Send,
   Share2,
   Sparkles,
@@ -16,6 +18,7 @@ import {
   AgentCommandResult,
   AgentSuggestedAction,
   CaptureItem,
+  ConnectSubTab,
   ItemStatus,
   PortableBackendsConfig,
 } from '../types';
@@ -28,6 +31,8 @@ interface HubViewProps {
   gemmaStatus: GemmaRuntimeStatus;
   lastBackupAt: string | null;
   homeModeBanner: boolean;
+  activeSkillCount: number;
+  connectedConnectorCount: number;
   onDismissHomeMode: () => void;
   onUpdateStatus: (id: string, status: ItemStatus) => void;
   onTogglePin: (id: string) => void;
@@ -35,6 +40,8 @@ interface HubViewProps {
   onOpenGemmaDrawer: () => void;
   onOpenHistory: () => void;
   onOpenCapture: () => void;
+  onOpenTalk: (startVoice?: boolean) => void;
+  onOpenConnect: (subTab: ConnectSubTab) => void;
   onExportBackup: () => void;
   onImportSnapshotText: (raw: string) => void;
   onAskAgent: (query: string) => Promise<AgentCommandResult>;
@@ -48,6 +55,8 @@ export const HubView: React.FC<HubViewProps> = ({
   gemmaStatus,
   lastBackupAt,
   homeModeBanner,
+  activeSkillCount,
+  connectedConnectorCount,
   onDismissHomeMode,
   onUpdateStatus,
   onTogglePin,
@@ -55,6 +64,8 @@ export const HubView: React.FC<HubViewProps> = ({
   onOpenGemmaDrawer,
   onOpenHistory,
   onOpenCapture,
+  onOpenTalk,
+  onOpenConnect,
   onExportBackup,
   onImportSnapshotText,
   onAskAgent,
@@ -151,6 +162,47 @@ export const HubView: React.FC<HubViewProps> = ({
           </button>
         </div>
       )}
+
+      {/* Direct Launch: Talk to Phone/Cloud Agent + Connectors & Skills */}
+      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+        <button
+          type="button"
+          onClick={() => onOpenTalk(true)}
+          className="flex min-h-[58px] w-full items-center justify-between gap-3 rounded-xl border border-sky-500/35 bg-sky-500/10 px-3.5 py-2.5 text-left transition-colors hover:border-sky-400 hover:bg-sky-500/15 active:scale-[0.99]"
+        >
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-500 text-slate-950">
+              <Mic className="h-4 w-4" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-slate-100">Speak to Phone &amp; Cloud Agent</p>
+              <p className="truncate text-xs text-sky-200/80">
+                Hands-free voice chat · Switch Phone, Cloud, or Both
+              </p>
+            </div>
+          </div>
+          <span className="shrink-0 font-mono text-[11px] font-semibold text-sky-300">Talk</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onOpenConnect('connectors')}
+          className="flex min-h-[58px] w-full items-center justify-between gap-3 rounded-xl border border-[#242C37] bg-[#14181E] px-3.5 py-2.5 text-left transition-colors hover:border-emerald-500/45 active:scale-[0.99]"
+        >
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#242C37] bg-[#1B2129] text-emerald-400">
+              <Plug className="h-4 w-4" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-slate-100">Connectors &amp; Skills</p>
+              <p className="truncate font-mono text-xs text-slate-400 tabular-nums">
+                {connectedConnectorCount} connected · {activeSkillCount} skills active
+              </p>
+            </div>
+          </div>
+          <span className="shrink-0 font-mono text-[11px] text-emerald-300">Manage</span>
+        </button>
+      </div>
 
       {/* Runtime & Backend Control Row (compact, tappable drawers) */}
       <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">

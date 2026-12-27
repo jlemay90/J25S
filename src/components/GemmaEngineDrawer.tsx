@@ -207,7 +207,7 @@ export const GemmaEngineDrawer: React.FC<GemmaEngineDrawerProps> = ({
     onNotify(ok ? 'Copied Gemma prompt for Google AI Edge Gallery.' : 'Copy failed.');
   };
 
-  const providerOptions: Array<{ id: AiProviderId | 'auto'; label: string }> = [
+  const providerOptions: Array<{ id: GemmaRuntimeSettings['preferredProvider']; label: string }> = [
     { id: 'auto', label: 'Auto (Best Local)' },
     { id: 'gemma-edge-gpu', label: 'WebGPU Gemma' },
     { id: 'gemma-loopback', label: '127.0.0.1 Loopback' },
