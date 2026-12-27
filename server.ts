@@ -2,7 +2,6 @@ import * as dotenv from 'dotenv';
 import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI } from '@google/genai';
 import { requireAuth, type AuthRequest } from './src/middleware/auth.ts';
 import {
@@ -118,7 +117,7 @@ function buildCloudSystemInstruction(ctx: CloudChatRequestBody['systemContext'])
 
 async function startServer() {
   const app = express();
-  const PORT = 3000;
+  const PORT = Number(process.env['PORT'] || 3000);
 
   app.use(express.json({ limit: '2mb' }));
 
@@ -446,6 +445,7 @@ async function startServer() {
   });
 
   if (process.env['NODE_ENV'] !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
